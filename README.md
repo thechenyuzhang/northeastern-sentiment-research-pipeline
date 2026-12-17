@@ -1,6 +1,25 @@
-# Company News Sentiment & Emotion Analysis Pipeline
+# News sentiment · What does one row represent?
 
-A research pipeline that collects news articles about publicly traded companies, performs multi-dimensional sentiment and emotion analysis using large language models, and correlates the results with stock market prices.
+A company can appear in several articles on the same day, and one article can be collected more than once. This pipeline follows the story from discovery through language-model annotations to a comparison with daily stock prices.
+
+![258 input rows become 237 distinct URL keys. Twenty-one repeated rows drop out.](docs/project-overview.png)
+
+## The merge changes the question
+
+Suppose an article appears twice. The second scrape contains a correction. The [merge](merge_results.py) preserves the last analysis for that exact URL in each table. Comparing rows in the [final file](final_results.csv) therefore studies the retained versions. An analysis of what a reader knew at an earlier time would also need the original collection timestamps.
+
+The JPMorgan Chase snapshot has **one blank simple sentiment label**. Keep it missing when comparing the two methods. Replacing it with “neutral” would turn missing evidence into a model decision.
+
+| To examine | Start here | Interpretation limit |
+| --- | --- | --- |
+| Repeated inputs | [Offline audit](check_snapshot.py) | Different links can carry the same story. |
+| Year-to-year differences | [Yearly runs](yearly_runs/) | Compare collection settings before comparing counts. |
+| Timing of signals | [Correlation script](stock_correlation.py) | Association alone cannot demonstrate predictive value. |
+
+Run `python3 check_snapshot.py` from the root to check the four CSV files without network access. Later discovery, inference and price retrieval commands involve external services and may incur charges.
+
+<details>
+<summary>Snapshot audit and navigation for the technical reference</summary>
 
 ## Inspect the published snapshot first
 
@@ -26,6 +45,11 @@ Use these counts only for the files at the repository root. The [yearly runs](ye
 - [Output Files](#output-files)
 - [Configuration](#configuration)
 - [References](#references)
+
+</details>
+
+<details>
+<summary>Methods, search settings and confidence estimates</summary>
 
 ## Overview
 
@@ -186,6 +210,11 @@ For correlation analysis, sentiment labels are mapped to numeric scores:
 | Mixed | 0.0 |
 
 Emotion intensity is computed as the mean confidence score across all detected emotions (comprehensive) or `count / 10` capped at 1.0 (simple). On charts, emotion intensity (0-1 scale) is rescaled to -1..+1 to share the y-axis with sentiment.
+
+</details>
+
+<details>
+<summary>Environment, commands, output formats and references</summary>
 
 ## Setup
 
@@ -516,6 +545,11 @@ When reading the comprehensive output:
 
 In other words, the comprehensive script is designed to trade extra API cost for richer and more stable sentiment estimates.
 
+</details>
+
+<details>
+<summary>How the stock comparison is calculated</summary>
+
 ## How `stock_correlation.py` Works
 
 `stock_correlation.py` is the final analysis stage of the pipeline. Its job is to take the article-level sentiment outputs produced by earlier steps, convert them into daily company-level signals, download matching stock price data, and measure whether the sentiment series and stock movement appear related.
@@ -816,3 +850,5 @@ So this script is a strong first-pass analysis, but not a full econometric model
 ### In One Sentence
 
 `stock_correlation.py` converts article sentiment into daily company signals, lines those signals up with stock returns, and produces plots plus summary statistics that help you explore whether news sentiment and market movement appear related.
+
+</details>
