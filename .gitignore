@@ -2,3 +2,13 @@
 discovered_urls/
 __pycache__/
 *.pyc
+
+# Local development files
+.DS_Store
+*.py[cod]
+.venv/
+.pytest_cache/
+.ipynb_checkpoints/
+.env.*
+!.env.example
+!.env.sample

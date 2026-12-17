@@ -2,6 +2,16 @@
 
 A research pipeline that collects news articles about publicly traded companies, performs multi-dimensional sentiment and emotion analysis using large language models, and correlates the results with stock market prices.
 
+## Inspect the published snapshot first
+
+Run `python3 check_snapshot.py` from the repository root. This is a standard-library audit of the four checked-in CSV files. It imports no pipeline configuration, sends no requests and writes no output files. The full discovery, inference and price-retrieval commands later in this guide use external services and can incur costs.
+
+The root snapshot covers JPMorgan Chase. It contains **258 raw rows and 237 distinct URLs**. Both analysis tables also contain 258 rows. [The merge](merge_results.py) indexes rows by exact URL, retaining the last record within each analysis table. The resulting [final table](final_results.csv) has 237 rows. The difference of 21 counts repeated rows, not necessarily 21 distinct duplicated articles.
+
+For example, two results for one URL occupy a single output row even if their extraction dates differ. The audit checks URL coverage and the `simple_` and `comp_` analysis fields against the last matching source rows. It reports one blank simple article sentiment. Treat that as missing data when comparing methods. It is not a neutral judgment.
+
+Use these counts only for the files at the repository root. The [yearly runs](yearly_runs/) have their own inputs. A URL can identify multiple article revisions, and separate URLs can publish the same story. Deduplication alone cannot establish independence or predictive value.
+
 ## Table of Contents
 
 - [Overview](#overview)
@@ -56,32 +66,24 @@ Steps 2a and 2b are independent and can be run in parallel.
 
 ## News Discovery
 
-The pipeline uses three complementary discovery methods to maximize article coverage, run in order with deduplication:
-
-| Source | Engine | Typical Yield | Notes |
-|--------|--------|---------------|-------|
-| **Google News** (SerpAPI) | `google_news` | 50–100 per query | News-specific results with dates; also extracts sub-story links from highlight cards |
-| **Google Search** (SerpAPI) | `google` | 10–100 per query | General web results; paginates in batches of 100 |
-| **Firecrawl `/search`** | Firecrawl | 5–10 per query | Fallback if SerpAPI is unavailable |
-
-For each query, all three sources are queried and their results are combined (deduplicated by URL). The pipeline paginates SerpAPI results and lets every source contribute before trimming the final deduplicated list, which yields materially broader coverage than stopping after the first source hits a cap.
+[The discovery function](search_and_scrape.py) queries Google News, Google Search and Firecrawl in that order. Search results are candidate URLs. The scraper can reject candidates, so limits on requests and URLs do not guarantee a fixed article count.
 
 ### Search Queries
 
 The pipeline runs **12 month-by-month news queries per company** for a fixed calendar year:
 
 ```
-"{search_term} news what happened in January 2025"
-"{search_term} news what happened in February 2025"
+"{search_term} news what happened in January 2024"
+"{search_term} news what happened in February 2024"
 ...
-"{search_term} news what happened in December 2025"
+"{search_term} news what happened in December 2024"
 ```
 
 For JPMorgan Chase, `search_term` is `JPMorgan Chase JPM` to improve retrieval across both company-name and ticker-based coverage.
 
 With the current defaults, the pipeline will try to collect up to **100 URLs per source** and keep up to **250 deduplicated URLs per query**.
 
-The scraper also enforces a strict publication-date filter, so only articles dated between **January 1, 2025** and **December 31, 2025** are written to `articles_raw.csv`.
+The scraper also enforces a strict publication-date filter, so only articles dated between **January 1, 2024** and **December 31, 2024** are written to `articles_raw.csv`.
 
 ## Data Points Extracted
 
@@ -104,7 +106,7 @@ Emotion labels are not drawn from a fixed taxonomy. The LLM generates whatever l
 - Sends the article text with a system prompt requesting a JSON response containing all four dimensions.
 - Sentiment values are single labels (e.g., `"Positive"`).
 - Emotion values are lists of free-form labels (e.g., `["optimism", "excitement"]`).
-- Uses `temperature=0` for deterministic output.
+- Uses `temperature=0` to reduce variation between runs.
 
 ### Comprehensive Analysis (`sentiment_comprehensive.py`)
 
@@ -164,13 +166,13 @@ In addition to the LLM's self-reported confidence scores, we record the **mean l
 
 `stock_correlation.py` fetches daily closing prices from Yahoo Finance and produces:
 
-1. **Dual-axis time-series charts** — sentiment/emotion scores (left axis) overlaid with stock price (right axis) for visual inspection.
+1. **Dual-axis time-series charts** overlay sentiment or emotion scores (left axis) with stock prices (right axis).
 
-2. **Pearson & Spearman correlations** — computed between sentiment scores and **daily stock returns** (not raw price, to avoid spurious trend correlations).
+2. **Pearson and Spearman correlations** are computed between sentiment scores and **daily stock returns** (not raw price, to avoid spurious trend correlations).
 
-3. **Lead/lag analysis** — shifts sentiment by -5 to +5 **calendar days** relative to stock returns to test whether sentiment predicts price movement (or vice versa). Uses `pd.shift(freq="D")` to ensure shifts represent actual calendar days, not row indices.
+3. **Lead/lag analysis** shifts sentiment by -5 to +5 **calendar days** relative to stock returns to test whether sentiment predicts price movement (or vice versa). Uses `pd.shift(freq="D")` to ensure shifts represent actual calendar days, not row indices.
 
-4. **Rolling 14-day correlation** — shows how the sentiment-return relationship evolves over time.
+4. **Rolling correlation across 14 aligned observations** shows how the sentiment-return relationship evolves over time.
 
 ### Numeric Encoding
 
@@ -218,13 +220,15 @@ OPENAI_API_KEY=sk-your-openai-key
 
 ### Quick Start
 
-Run the entire pipeline with a single command:
+The [shell driver](run_pipeline.sh) selects Python 3.11 and **deletes prior CSV outputs and the analysis directory at its destination** before it starts. It defaults to `yearly_runs/2024`, which already contains archived files. If you intend to run the live services, first review API costs and choose a new, disposable output directory outside the repository.
 
 ```bash
-./run_pipeline.sh
+PIPELINE_OUTPUT_DIR="$(mktemp -d)" || exit 1
+export PIPELINE_OUTPUT_DIR
+bash run_pipeline.sh 2024
 ```
 
-This cleans previous data, then runs all steps in sequence.
+The individual Python scripts also read `PIPELINE_OUTPUT_DIR`. If it is unset, they can write directly to the repository root. Keep it set to the new directory for the commands below.
 
 ### Step-by-Step
 
@@ -246,7 +250,7 @@ python merge_results.py
 python stock_correlation.py
 ```
 
-All scripts support **resumability** — if interrupted, they detect already-processed URLs in the output CSV and skip them on re-run.
+The sentiment stages can skip previously processed URLs when run individually. The shell driver cleans its destination, and the merge rebuilds the final file.
 
 ### Options
 
@@ -268,7 +272,7 @@ COMPANIES = [
 ]
 ```
 
-To run all eight companies, restore the full list:
+An alternative eight-company configuration is shown below. Check the search terms and ticker mapping before changing the target.
 
 ```python
 COMPANIES = [
@@ -288,11 +292,11 @@ COMPANIES = [
 | `analysis_output/correlation_summary.csv` | Pearson & Spearman correlations per company |
 | `analysis_output/lead_lag_analysis.csv` | Lead/lag correlation at -5..+5 day offsets |
 | `analysis_output/{company}_sentiment_vs_stock.png` | Time-series chart per company |
-| `analysis_output/{company}_rolling_correlation.png` | Rolling 14-day correlation chart per company |
+| `analysis_output/{company}_rolling_correlation.png` | Rolling correlation over 14 aligned observations per company |
 
 ### Prompt Traceability
 
-Every output CSV includes the exact prompt(s) used to generate the results (`prompt_used` or `comp_prompt_used` columns), ensuring full reproducibility.
+The analysis tables retain prompt text in `prompt_used` and `comp_prompt_used`. Remote models and source articles may change, so prompts alone cannot guarantee identical results.
 
 ## Configuration
 
@@ -300,16 +304,16 @@ All pipeline settings are centralized in `config.py`:
 
 | Setting | Default | Description |
 |---------|---------|-------------|
-| `COMPANIES` | 8 companies | List of target companies |
+| `COMPANIES` | JPMorgan Chase | List of target companies |
 | `OPENAI_MODEL` | `gpt-4o` | Model used for analysis (supports logprobs) |
 | `OPENAI_TEMPERATURE` | `0` | Temperature for simple analysis |
 | `OPENAI_TEMPERATURE_COMPREHENSIVE` | `0.7` | Temperature for comprehensive multi-run analysis |
 | `COMPREHENSIVE_RUNS` | `3` | Number of runs per article in comprehensive mode |
-| `MAX_SEARCH_RESULTS` | `50` | Max URLs to discover per query (across all sources) |
-| `SEARCH_QUERIES_PER_COMPANY` | 9 queries | Query templates covering 3 years + topic variations |
+| `MAX_SEARCH_RESULTS` | `250` | Max URLs to discover per query (across all sources) |
+| `SEARCH_QUERIES_PER_COMPANY` | 12 queries | One per month in `TARGET_YEAR` (default 2024) |
 | `MAX_ARTICLE_CHARS` | `48,000` | Truncation limit for article text |
 | `ANALYSIS_WORKERS` | `3` | Concurrent threads for OpenAI calls (kept low for rate limits) |
-| `SCRAPE_WORKERS` | `8` | Concurrent threads for Firecrawl scraping |
+| `SCRAPE_WORKERS` | `2` | Concurrent threads for Firecrawl scraping |
 
 ## References
 
@@ -562,6 +566,7 @@ The script contains a hard-coded mapping from company names in the CSV to Yahoo 
 
 - `Apple -> AAPL`
 - `Tesla -> TSLA`
+- `JPMorgan Chase -> JPM`
 - `Amazon -> AMZN`
 - `Microsoft -> MSFT`
 - `Google -> GOOGL`
